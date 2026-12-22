@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict'),E=require('./engine');
+const statement=`Account Statement
+Account Trade History
+Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Order ID
+12/01/26 09:45:01,STOCK,BUY,+100,TO OPEN,AAPL,,,STOCK,100,100,001
+12/04/26 10:05:00,STOCK,SELL,-40,TO CLOSE,AAPL,,,STOCK,110,110,002
+12/10/26 13:10:00,STOCK,SELL,-60,TO CLOSE,AAPL,,,STOCK,95,95,003
+12/11/26 11:00:00,STOCK,SELL,-50,TO OPEN,AMD,,,STOCK,200,200,004
+12/15/26 15:30:00,STOCK,BUY,+50,TO CLOSE,AMD,,,STOCK,190,190,005
+12/17/26 09:30:00,STOCK,BUY,+1,000,TO OPEN,PLTR,,,STOCK,50,50,006
+12/17/26 09:40:00,SINGLE,BUY,+1,TO OPEN,SPY,12/20/26,500,CALL,2,2,007
+Equities
+Symbol,Description,Qty,Trade Price,Mark,P/L Open
+PLTR,Palantir,1000,50,55,"$5,000"
+`;
+let imp=E.parseStatement(statement);assert.equal(imp.fills.length,6);assert.equal(imp.positions.length,1);assert.equal(imp.fills[5].qty,1000);assert.equal(E.merge(imp.fills,E.parseStatement(statement).fills).length,6);
+let d=E.derive(imp.fills);assert.equal(d.trades.length,3);assert.equal(d.trades[0].net,100);assert.equal(d.trades[1].net,500);assert.equal(d.trades[2].openQty,1000);assert.equal(d.trades[0].exitDate,'2026-12-10T13:10:00');assert.equal(E.metrics(d.trades[0],{stop:98}).r,.5);assert.equal(E.metrics(d.trades[1],{stop:205}).r,2);
+let partial=E.derive(imp.fills.slice(0,2)).trades[0];assert.equal(partial.openQty,60);assert.equal(partial.net,400);assert.equal(partial.exitDate,'');assert.equal(partial.id,d.trades[0].id);
+let orphan=E.derive([imp.fills[2]]);assert.equal(orphan.trades.length,0);assert.equal(orphan.warnings.length,1);
+let repeated=E.parseStatement('Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Type,Price\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20');assert.equal(repeated.fills.length,2);assert.notEqual(repeated.fills[0].id,repeated.fills[1].id);
+console.log('Passed: statement parsing, options exclusion, thousand-share quantities, repeated uploads, partial exits, FIFO, shorts, R, incomplete history, duplicate fill multiplicity.');
