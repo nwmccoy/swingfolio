@@ -53,3 +53,26 @@ const opts=`Execution Time,Spread,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Ne
 `;
 let o=E.parseStatement(opts);assert.equal(o.fills.length,12);assert.equal(o.nonEquity,3);assert.equal(o.invalid,0);assert.equal(E.merge(o.fills,E.parseStatement(opts).fills).length,12);let oo=E.derive(o.fills);assert.equal(oo.trades.length,5);assert.equal(oo.warnings.length,1);assert.equal(oo.trades[0].net,0);assert.equal(oo.trades[0].contracts,3);assert.equal(oo.trades[0].expiry,'2026-02-20');assert.equal(oo.trades[1].net,200);assert.equal(oo.trades[2].net,200);assert.equal(oo.trades[3].net,-100);assert.equal(oo.trades[4].net,200);assert.equal(E.metrics(oo.trades[1],{stop:2}).risk,100);assert.equal(E.metrics(oo.trades[1],{stop:2}).r,2);assert.equal(E.metrics(oo.trades[4],{stop:5}).r,1);assert.equal(E.metrics(oo.trades[1],{}).entryDte,46);assert.equal(E.derive(o.fills.slice(0,5)).trades[0].net,100);assert.equal(E.derive(o.fills.slice(0,5)).trades[0].openQty,2);
 console.log('Passed: single-leg option contract identity, expiration parsing, strike/type separation, 100 multiplier, partial closes, zero exit, short options, DTE, dollar risk, duplicates, and unsupported row exclusion.');
+
+// Run dashboard and app in a minimal browser-like context; no external dependencies.
+const vm=require('node:vm'),fs=require('node:fs');
+const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',classList:{toggle(){}}});return nodes.get(id)};
+const ctx=vm.createContext({Engine:E,document:{getElementById:node,body:{classList:{toggle(){}}}},localStorage:{getItem(){return null},setItem(){}},window:{addEventListener(){}},location:{hash:''},console});
+vm.runInContext(fs.readFileSync(__dirname+'/dashboard.js','utf8'),ctx);
+vm.runInContext(fs.readFileSync(__dirname+'/app.js','utf8'),ctx);
+assert.match(node('content').innerHTML,/Start your swing journal/);
+assert.match(node('content').innerHTML,/Trading edge/);
+vm.runInContext('sample()',ctx);
+assert.match(node('content').innerHTML,/\$460\.00/);
+assert.match(node('content').innerHTML,/66\.7%/);
+assert.match(node('content').innerHTML,/Cumulative closed P/);
+assert.match(node('content').innerHTML,/Performance calendar/);
+assert.match(node('content').innerHTML,/Recent closed swings/);
+assert.equal(vm.runInContext('dashboardData(all().trades.filter(t=>t.exitDate)).daily.length',ctx),3);
+assert.equal(vm.runInContext('dashboardData(all().trades.filter(t=>t.exitDate)).dd',ctx),300);
+vm.runInContext('setUnit("R")',ctx);assert.match(node('content').innerHTML,/Closed P&amp;L|Closed P&L|Closed P&amp;L/);assert.match(node('content').innerHTML,/R multiples/);
+vm.runInContext('setSymbol("AMD")',ctx);assert.match(node('content').innerHTML,/1 completed swings/);assert.match(node('content').innerHTML,/100\.0%/);
+vm.runInContext('setSymbol("NO_MATCH")',ctx);assert.match(node('content').innerHTML,/Record initial stops/);assert.doesNotMatch(node('content').innerHTML,/NaN|Infinity/);
+vm.runInContext('setSymbol("");setUnit("$");setRange("month");setRange("all");go("Trade log")',ctx);assert.match(node('content').innerHTML,/Entry DTE/);
+vm.runInContext('go("Overview");shiftMonth(-1);shiftMonth(1)',ctx);assert.match(node('content').innerHTML,/Performance calendar/);
+console.log('Passed: dashboard sample P&L, win rate, day grouping, drawdown, filters, R mode, empty states, calendar, trade log navigation.');

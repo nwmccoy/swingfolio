@@ -23,3 +23,7 @@ A browser-only swing-trading journal for single-leg equity and index options, in
 ## Run
 
 Serve the repository root using a static HTTP server or GitHub Pages. Open `index.html`. No external dependencies or server-side data storage. Run `node test.js` for the synthetic importer and matching tests.
+
+## Dashboard (v2.2)
+
+The Dashboard replaces the Overview screen while retaining the existing URL fragment and browser storage key. It shows closed-trade P&L, win-rate gauges, profit factor, day win rate, average win/loss, a six-factor edge radar, daily and cumulative P&L charts, a monthly calendar with weekly totals, and recent completed swings. Filters apply to all of these; the USD/R selector changes P&L chart and calendar units, while outcome statistics and the edge score remain USD-based. R totals exclude trades without initial stops. All daily P&L is attributed to the final exit date of each completed flat-to-flat episode, not the date of each partial fill. Calendar days with trades open the journal; click a recent contract to review it. The edge score is an original equal-weight diagnostic, not a prediction: win rates and adherence use percentages; profit factor, payoff and daily recovery are normalized to 100 at 2.0. Missing factors are omitted and coverage is displayed. Fees are included only when supplied or entered. The older standalone filename remains compatible.
