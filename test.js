@@ -19,3 +19,16 @@ let partial=E.derive(imp.fills.slice(0,2)).trades[0];assert.equal(partial.openQt
 let orphan=E.derive([imp.fills[2]]);assert.equal(orphan.trades.length,0);assert.equal(orphan.warnings.length,1);
 let repeated=E.parseStatement('Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Type,Price\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20');assert.equal(repeated.fills.length,2);assert.notEqual(repeated.fills[0].id,repeated.fills[1].id);
 console.log('Passed: statement parsing, options exclusion, thousand-share quantities, repeated uploads, partial exits, FIFO, shorts, R, incomplete history, duplicate fill multiplicity.');
+// Synthetic standalone thinkorswim Trade History export: buys are unsigned positive,
+// sells are negative, OPENING/CLOSING rather than TO OPEN/TO CLOSE, UTC timestamps.
+const standalone=`Execution Time,Spread,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Order Type,Price Improvement
+2026-01-05T14:30:00.000Z,STOCK,20,OPENING,TEST,,,STOCK,50,50,LMT,
+2026-01-08T14:30:00.000Z,STOCK,-20,CLOSING,TEST,,,STOCK,55,55,LMT,
+2026-01-09T14:30:00.000Z,STOCK,-10,OPENING,DEMO,,,STOCK,100,100,LMT,
+2026-01-12T14:30:00.000Z,STOCK,10,CLOSING,DEMO,,,STOCK,90,90,LMT,
+2026-01-13T14:30:00.000Z,STOCK,10,CLOSING,ORPHAN,,,STOCK,20,20,LMT,
+2026-01-13T14:30:00.000Z,SINGLE,2,OPENING,DEMO,01/20/26,100,CALL,2,2,LMT,
+2026-01-13T14:30:00.000Z,FUTURE,-1,OPENING,/NQ,,,FUTURE,1000,1000,LMT,
+`;
+let a=E.parseStatement(standalone);assert.equal(a.fills.length,5);assert.equal(a.nonEquity,2);assert.equal(a.invalid,0);assert.equal(a.fills[0].qty,20);assert.equal(a.fills[3].effect,'toclose');let b=E.derive(a.fills);assert.equal(b.trades.length,2);assert.equal(b.trades[0].net,100);assert.equal(b.trades[1].net,100);assert.equal(b.warnings.length,1);assert.equal(E.merge(a.fills,E.parseStatement(standalone).fills).length,5);
+console.log('Passed: standalone Trade History format, unsigned positive buys, UTC, OPENING/CLOSING, long/short P&L, orphan close and excluded derivatives.');
