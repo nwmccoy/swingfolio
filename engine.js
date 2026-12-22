@@ -1,0 +1,48 @@
+(function(root){
+'use strict';
+const norm=s=>String(s??'').trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+const number=s=>{let v=String(s??'').trim();if(!v||v==='--'||v==='N/A')return null;v=v.replace(/[$,%\s]/g,'').replace(/^\((.*)\)$/,'-$1');return Number.isFinite(+v)?+v:null};
+function csv(text){const out=[];let row=[],cell='',q=false;for(let i=0;i<text.length;i++){let c=text[i];if(c==='"'){if(q&&text[i+1]==='"'){cell+='"';i++}else q=!q}else if(c===','&&!q){row.push(cell);cell=''}else if((c==='\n'||c==='\r')&&!q){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);out.push(row);row=[];cell=''}else cell+=c}if(cell||row.length){row.push(cell);out.push(row)}return out}
+function timestamp(s){s=String(s||'').trim();let m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);if(m){let [,mo,d,y,h='0',mi='00',sec='00',amp]=m;let hr=+h;if(amp)hr=hr%12+(amp.toUpperCase()==='PM'?12:0);return (y.length===2?'20'+y:y)+'-'+mo.padStart(2,'0')+'-'+d.padStart(2,'0')+'T'+String(hr).padStart(2,'0')+':'+mi+':'+sec}if(/^\d{4}-\d{2}-\d{2}/.test(s))return s.replace(' ','T');return ''}
+function parseStatement(text,account='Thinkorswim'){
+ const rows=csv(text.replace(/^\uFEFF/,''));let section='',head=null,kind='',fills=[],positions=[],warnings=[],counts={},skipped=0,hasPositionTable=false;
+ for(let row of rows){row=row.map(x=>x.trim());let non=row.filter(Boolean);if(!non.length){head=null;continue}if(non.length===1){section=norm(non[0]);head=null;continue}
+ let h=row.map(norm),get=(...names)=>names.map(n=>h.indexOf(norm(n))).find(i=>i>=0)??-1;
+ let sym=get('Symbol','Ticker'),qty=get('Qty','Quantity','Shares'),time=get('Exec Time','Execution Time','Date/Time','Date Time','Time'),price=get('Price','Execution Price','Fill Price'),tradeprice=get('Trade Price','Average Price','Avg Price','Cost Basis Price');
+ if(sym>=0&&qty>=0&&time>=0&&price>=0&&!section.includes('orderhistory')){head=h;kind='fills';continue}
+ if(sym>=0&&qty>=0&&tradeprice>=0){head=h;kind='positions';if(!section.includes('options')&&!section.includes('futures')&&!section.includes('forex'))hasPositionTable=true;continue}
+ if(!head)continue;
+ const idx=(...names)=>names.map(n=>head.indexOf(norm(n))).find(i=>i>=0)??-1;
+ const qi=idx('Qty','Quantity','Shares');
+ // Some exports split an unquoted quantity such as +1,000 into two columns.
+ if(row.length>head.length&&qi>=0&&/^[+-]?\d{1,3}$/.test(row[qi])&&/^\d{3}$/.test(row[qi+1])){while(row.length>head.length&&/^\d{3}$/.test(row[qi+1]||''))row.splice(qi,2,row[qi]+row[qi+1])}
+ const val=(...names)=>row[idx(...names)]??'';
+ const symbol=val('Symbol','Ticker').toUpperCase(),q=number(val('Qty','Quantity','Shares')),type=norm(val('Type','Security Type')),spread=norm(val('Spread'));
+ if(!/^[A-Z][A-Z0-9.\-]{0,11}$/.test(symbol)||!q||type&&!['stock','equity','etf','etn','commonstock','stk'].includes(type)||spread&&!['stock','single','equity','etf'].includes(spread)||section.includes('options')||section.includes('futures')||section.includes('forex')){skipped++;continue}
+ if(kind==='fills'){
+ const date=timestamp(val('Exec Time','Execution Time','Date/Time','Date Time','Time')),p=number(val('Price','Execution Price','Fill Price')),side=norm(val('Side','Action')),signed=side.startsWith('buy')?Math.abs(q):side.startsWith('sell')?-Math.abs(q):q;
+ if(!date||p===null||p<=0||(!side&&!/^[+-]/.test(val('Qty','Quantity','Shares'))&&q>0)){skipped++;continue}
+ const effect=norm(val('Pos Effect','Position Effect')),fee= Math.abs(number(val('Commission','Commissions & Fees','Fees'))||0);
+ const base=JSON.stringify([account,symbol,date,signed,p,effect,val('Order ID','Execution ID','Trade ID')]);let n=counts[base]=(counts[base]||0)+1;fills.push({id:base+'#'+n,account,symbol,date,qty:signed,price:p,effect,fee});
+ }else{const p=number(val('Trade Price','Average Price','Avg Price','Cost Basis Price'));if(p===null||p<=0){skipped++;continue}positions.push({account,symbol,qty:q,price:p,mark:number(val('Mark','Market Price')),reportedPL:number(val('P/L Open','Open P/L','Unrealized P/L'))})}
+ }
+ if(skipped)warnings.push(skipped+' non-equity or unrecognized rows skipped.');
+ if(!fills.length&&!positions.length)warnings.push('No supported executions or equity positions found. Export Account Trade History with execution time, symbol, quantity, side and price.');
+ return {fills,positions,warnings,hasPositionTable};
+}
+function merge(old,next){const m=new Map(old.map(x=>[x.id,x]));for(let x of next)m.set(x.id,x);return [...m.values()]}
+function derive(fills){let books=new Map(),trades=[],warnings=[];const sorted=[...fills].sort((a,b)=>a.date.localeCompare(b.date)||Number(!!a.effect.includes('close'))-Number(!!b.effect.includes('close')));
+ for(const f of sorted){let key=f.account+'|'+f.symbol,book=books.get(key),remaining=Math.abs(f.qty),direction=Math.sign(f.qty),feeRate=f.fee/remaining;
+ if(!book&&f.effect.includes('close')){warnings.push('Unmatched closing fill: '+f.symbol+' '+f.date+'. Import earlier opening history.');continue}
+ if(book&&book.dir!==direction){while(remaining>1e-9&&book.lots.length){let lot=book.lots[0],n=Math.min(remaining,lot.qty);book.realized+=(f.price-lot.price)*book.dir*n;book.exitValue+=f.price*n;book.exited+=n;book.fees+=(lot.feeRate+feeRate)*n;book.lastExit=f.date;lot.qty-=n;remaining-=n;book.openQty-=n;if(lot.qty<1e-9)book.lots.shift()}
+ if(book.openQty<1e-9){book.exitDate=f.date;books.delete(key);book=null}
+ }
+ if(remaining>1e-9){if(f.effect.includes('close')){warnings.push('Unmatched closing quantity: '+f.symbol+' '+f.date);continue}
+ if(!book){book={id:f.id,account:f.account,symbol:f.symbol,dir:direction,entryDate:f.date,exitDate:'',lots:[],entered:0,exited:0,openQty:0,entryValue:0,exitValue:0,realized:0,fees:0,lastExit:''};books.set(key,book);trades.push(book)}
+ book.lots.push({qty:remaining,price:f.price,feeRate});book.entered+=remaining;book.entryValue+=f.price*remaining;book.openQty+=remaining;
+ }}
+ return {trades:trades.map(t=>({...t,side:t.dir===1?'Long':'Short',shares:t.entered,entry:t.entryValue/t.entered,exit:t.exited?t.exitValue/t.exited:null,net:t.realized-t.fees,openCost:t.lots.reduce((s,l)=>s+l.qty*l.price,0),openFee:t.lots.reduce((s,l)=>s+l.qty*l.feeRate,0)})),warnings};
+}
+function metrics(t,a={}){const stop=number(a.stop),risk=stop!==null&&(t.dir===1?stop<t.entry:stop>t.entry)?Math.abs(t.entry-stop)*t.shares:null,days=Math.max(0,Math.round((Date.parse((t.exitDate||new Date().toISOString()).slice(0,10))-Date.parse(t.entryDate.slice(0,10)))/86400000));return {...t,...a,risk,r:risk?t.net/risk:null,days,ret:t.entryValue?t.net/t.entryValue*100:null}}
+const api={csv,parseStatement,merge,derive,metrics,number,timestamp};if(typeof module!=='undefined')module.exports=api;else root.Engine=api;
+})(typeof window!=='undefined'?window:globalThis);
