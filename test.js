@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict'),E=require('./engine');
+const equity=(text,account)=>E.parseStatement(text,account,'equity');
 const statement=`Account Statement
 Account Trade History
 Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Order ID
@@ -13,11 +14,11 @@ Equities
 Symbol,Description,Qty,Trade Price,Mark,P/L Open
 PLTR,Palantir,1000,50,55,"$5,000"
 `;
-let imp=E.parseStatement(statement);assert.equal(imp.fills.length,6);assert.equal(imp.positions.length,1);assert.equal(imp.fills[5].qty,1000);assert.equal(E.merge(imp.fills,E.parseStatement(statement).fills).length,6);
+let imp=equity(statement);assert.equal(imp.fills.length,6);assert.equal(imp.positions.length,1);assert.equal(imp.fills[5].qty,1000);assert.equal(E.merge(imp.fills,equity(statement).fills).length,6);
 let d=E.derive(imp.fills);assert.equal(d.trades.length,3);assert.equal(d.trades[0].net,100);assert.equal(d.trades[1].net,500);assert.equal(d.trades[2].openQty,1000);assert.equal(d.trades[0].exitDate,'2026-12-10T13:10:00');assert.equal(E.metrics(d.trades[0],{stop:98}).r,.5);assert.equal(E.metrics(d.trades[1],{stop:205}).r,2);
 let partial=E.derive(imp.fills.slice(0,2)).trades[0];assert.equal(partial.openQty,60);assert.equal(partial.net,400);assert.equal(partial.exitDate,'');assert.equal(partial.id,d.trades[0].id);
 let orphan=E.derive([imp.fills[2]]);assert.equal(orphan.trades.length,0);assert.equal(orphan.warnings.length,1);
-let repeated=E.parseStatement('Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Type,Price\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20');assert.equal(repeated.fills.length,2);assert.notEqual(repeated.fills[0].id,repeated.fills[1].id);
+let repeated=equity('Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Type,Price\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20\n12/01/26 09:45:01,STOCK,BUY,+10,TO OPEN,ABC,STOCK,20');assert.equal(repeated.fills.length,2);assert.notEqual(repeated.fills[0].id,repeated.fills[1].id);
 console.log('Passed: statement parsing, options exclusion, thousand-share quantities, repeated uploads, partial exits, FIFO, shorts, R, incomplete history, duplicate fill multiplicity.');
 // Synthetic standalone thinkorswim Trade History export: buys are unsigned positive,
 // sells are negative, OPENING/CLOSING rather than TO OPEN/TO CLOSE, UTC timestamps.
@@ -30,5 +31,25 @@ const standalone=`Execution Time,Spread,Qty,Pos Effect,Symbol,Exp,Strike,Type,Pr
 2026-01-13T14:30:00.000Z,SINGLE,2,OPENING,DEMO,01/20/26,100,CALL,2,2,LMT,
 2026-01-13T14:30:00.000Z,FUTURE,-1,OPENING,/NQ,,,FUTURE,1000,1000,LMT,
 `;
-let a=E.parseStatement(standalone);assert.equal(a.fills.length,5);assert.equal(a.nonEquity,2);assert.equal(a.invalid,0);assert.equal(a.fills[0].qty,20);assert.equal(a.fills[3].effect,'toclose');let b=E.derive(a.fills);assert.equal(b.trades.length,2);assert.equal(b.trades[0].net,100);assert.equal(b.trades[1].net,100);assert.equal(b.warnings.length,1);assert.equal(E.merge(a.fills,E.parseStatement(standalone).fills).length,5);
+let a=equity(standalone);assert.equal(a.fills.length,5);assert.equal(a.nonEquity,2);assert.equal(a.invalid,0);assert.equal(a.fills[0].qty,20);assert.equal(a.fills[3].effect,'toclose');let b=E.derive(a.fills);assert.equal(b.trades.length,2);assert.equal(b.trades[0].net,100);assert.equal(b.trades[1].net,100);assert.equal(b.warnings.length,1);assert.equal(E.merge(a.fills,equity(standalone).fills).length,5);
 console.log('Passed: standalone Trade History format, unsigned positive buys, UTC, OPENING/CLOSING, long/short P&L, orphan close and excluded derivatives.');
+// Invented single-leg options; identical underlying, distinct expirations/strikes/types.
+const opts=`Execution Time,Spread,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Order Type,Price Improvement
+2026-01-05T14:30:00.000Z,SINGLE,3,OPENING,TEST,20 FEB 26,50,CALL,2.00,2.00,LMT,
+2026-01-05T14:31:00.000Z,SINGLE,1,OPENING,TEST,20 FEB 26,50,PUT,3.00,3.00,LMT,
+2026-01-05T14:32:00.000Z,SINGLE,1,OPENING,TEST,20 MAR 26,50,CALL,4.00,4.00,LMT,
+2026-01-05T14:33:00.000Z,SINGLE,1,OPENING,TEST,20 FEB 26,55,CALL,1.00,1.00,LMT,
+2026-01-06T14:30:00.000Z,SINGLE,-1,CLOSING,TEST,20 FEB 26,50,CALL,3.00,3.00,LMT,
+2026-01-07T14:30:00.000Z,SINGLE,-2,CLOSING,TEST,20 FEB 26,50,CALL,1.50,1.50,LMT,
+2026-01-08T14:30:00.000Z,SINGLE,-1,CLOSING,TEST,20 FEB 26,50,PUT,5.00,5.00,LMT,
+2026-01-08T14:31:00.000Z,SINGLE,-1,CLOSING,TEST,20 MAR 26,50,CALL,6.00,6.00,LMT,
+2026-01-08T14:32:00.000Z,SINGLE,-1,CLOSING,TEST,20 FEB 26,55,CALL,0.00,0.00,LMT,
+2026-01-08T14:33:00.000Z,SINGLE,-2,OPENING,DEMO,20 FEB 26,100,PUT,4.00,4.00,LMT,
+2026-01-09T14:33:00.000Z,SINGLE,2,CLOSING,DEMO,20 FEB 26,100,PUT,3.00,3.00,LMT,
+2026-01-09T14:34:00.000Z,SINGLE,-1,CLOSING,ORPHAN,20 FEB 26,50,CALL,2,2,LMT,
+2026-01-09T14:35:00.000Z,FUTURE,-1,OPENING,/NQ,,,FUTURE,1000,1000,LMT,
+2026-01-09T14:36:00.000Z,STOCK,20,OPENING,TEST,,,STOCK,50,50,LMT,
+2026-01-09T14:37:00.000Z,VERTICAL,1,OPENING,TEST,20 FEB 26,50,CALL,2,2,LMT,
+`;
+let o=E.parseStatement(opts);assert.equal(o.fills.length,12);assert.equal(o.nonEquity,3);assert.equal(o.invalid,0);assert.equal(E.merge(o.fills,E.parseStatement(opts).fills).length,12);let oo=E.derive(o.fills);assert.equal(oo.trades.length,5);assert.equal(oo.warnings.length,1);assert.equal(oo.trades[0].net,0);assert.equal(oo.trades[0].contracts,3);assert.equal(oo.trades[0].expiry,'2026-02-20');assert.equal(oo.trades[1].net,200);assert.equal(oo.trades[2].net,200);assert.equal(oo.trades[3].net,-100);assert.equal(oo.trades[4].net,200);assert.equal(E.metrics(oo.trades[1],{stop:2}).risk,100);assert.equal(E.metrics(oo.trades[1],{stop:2}).r,2);assert.equal(E.metrics(oo.trades[4],{stop:5}).r,1);assert.equal(E.metrics(oo.trades[1],{}).entryDte,46);assert.equal(E.derive(o.fills.slice(0,5)).trades[0].net,100);assert.equal(E.derive(o.fills.slice(0,5)).trades[0].openQty,2);
+console.log('Passed: single-leg option contract identity, expiration parsing, strike/type separation, 100 multiplier, partial closes, zero exit, short options, DTE, dollar risk, duplicates, and unsupported row exclusion.');
